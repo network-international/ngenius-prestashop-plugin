@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 use NGenius\Logger;
 use NGenius\CronLogger;
 use NGenius\Command;
@@ -10,6 +16,19 @@ use Ngenius\NgeniusCommon\Processor\ApiProcessor;
 class NGeniusRedirectModuleFrontController extends ModuleFrontController
 {
     public const NGENIUS_CAPTURE_LITERAL = 'cnp:capture';
+
+    /**
+     * States of a payment record whose outcome has already been recorded against its order.
+     */
+    public const NGENIUS_RECORDED_STATES = [
+        'AUTHORISED',
+        'CAPTURED',
+        'PURCHASED',
+        'PARTIALLY_CAPTURED',
+        'REVERSED',
+        'PARTIALLY_REFUNDED',
+        'REFUNDED',
+    ];
 
     /**
      * Processing of API response
@@ -36,6 +55,17 @@ class NGeniusRedirectModuleFrontController extends ModuleFrontController
 
         $ngeniusOrder = $this->getNgeniusOrder($ref);
 
+        if (!$ngeniusOrder) {
+            $log['redirected_to'] = 'module/ngenius/failedorder';
+            $log['reason']        = 'order_reference_unknown';
+            $logger->addLog($log);
+            Tools::redirect(
+                Tools::getHttpHost(true) . __PS_BASE_URI__
+                . 'module/ngenius/failedorder?status=' . urlencode('Declined')
+            );
+            return; // redirect() exits, but be explicit
+        }
+
         $cart_id = $ngeniusOrder["id_cart"];
 
         $this->context->cart = new Cart($cart_id);
@@ -44,10 +74,37 @@ class NGeniusRedirectModuleFrontController extends ModuleFrontController
 
         $cart = $this->context->cart;
 
-        $response     = $command->getOrderStatusRequest($ref);
-        $apiProcessor = new ApiProcessor($response);
+        $existingOrder = Order::getByCartId($cart_id);
 
-        $orderState = $response['_embedded']['payment'][0]['state'] ?? null;
+        if ($existingOrder
+            && !empty($ngeniusOrder['id_payment'])
+            && $ngeniusOrder['id_payment'] !== 'null'
+            && in_array($ngeniusOrder['state'], self::NGENIUS_RECORDED_STATES, true)
+        ) {
+            // The payment of this order has already been recorded: the return address was opened again,
+            // so show the confirmation page and leave the order and its payment record as they are.
+            $redirectLink         = $this->module->getOrderConfUrl($existingOrder);
+            $log['redirected_to'] = strtok((string)$redirectLink, '?');
+            $log['reason']        = 'order_already_processed';
+            $logger->addLog($log);
+            Tools::redirect($redirectLink);
+            return;
+        }
+
+        $response   = $command->getOrderStatusRequest($ref);
+        $orderState = is_array($response) ? ($response['_embedded']['payment'][0]['state'] ?? null) : null;
+
+        if (!is_string($orderState) || $orderState === '') {
+            // The payment outcome is unknown, so keep the pending record for the cron to reconcile
+            // and do not tell the shopper that the payment succeeded or was declined.
+            $log['displayed'] = 'payment_pending';
+            $log['reason']    = 'order_status_unavailable';
+            $logger->addLog($log);
+            $this->setTemplate('module:ngenius/views/templates/front/payment_pending.tpl');
+            return;
+        }
+
+        $apiProcessor = new ApiProcessor($response);
 
         if ($orderState != 'AUTHORISED'
             && $orderState != 'CAPTURED'
@@ -63,7 +120,7 @@ class NGeniusRedirectModuleFrontController extends ModuleFrontController
             );
         }
 
-        if (!Order::getByCartId($cart_id)) {
+        if (!$existingOrder) {
             $this->module->validateOrder(
                 (int)$cart_id,
                 $config->getInitialStatus(),
@@ -86,7 +143,7 @@ class NGeniusRedirectModuleFrontController extends ModuleFrontController
         $this->processOrder($apiProcessor, $ngeniusOrder);
 
         $redirectLink         = $this->module->getOrderConfUrl($order);
-        $log['redirected_to'] = $redirectLink;
+        $log['redirected_to'] = strtok((string)$redirectLink, '?');
         $logger->addLog($log);
         Tools::redirect($redirectLink);
     }
@@ -177,19 +234,71 @@ class NGeniusRedirectModuleFrontController extends ModuleFrontController
                     break;
             }
             if (isset($state)) {
-                $authResponse = $response['_embedded']['payment'][0]['authResponse'] ?? null;
+                $payment      = $response['_embedded']['payment'][0] ?? [];
+                $authResponse = $payment['authResponse'] ?? null;
+
+                // --- KSA metadata extraction ---
+                // isSaudiPaymentEnabled and isSamsungPayV2 are on the ORDER root,
+                // not inside _embedded.payment[0]. maskedVirtualPan may appear at
+                // root level, payment level, or inside payment.paymentMethod.
+                $rawIsSaudi   = $response['isSaudiPaymentEnabled']
+                    ?? $payment['isSaudiPaymentEnabled']
+                    ?? null;
+                $rawIsSamsung = $response['isSamsungPayV2']
+                    ?? $payment['isSamsungPayV2']
+                    ?? null;
+                $rawMaskedPan = $response['maskedVirtualPan']
+                    ?? $payment['maskedVirtualPan']
+                    ?? $payment['paymentMethod']['maskedVirtualPan']
+                    ?? null;
+
+                $isSaudiPaymentEnabled = isset($rawIsSaudi)   ? (int)(bool)$rawIsSaudi   : null;
+                $isSamsungPayV2        = isset($rawIsSamsung) ? (int)(bool)$rawIsSamsung : null;
+                $maskedVirtualPan      = ($rawMaskedPan !== null && $rawMaskedPan !== '')
+                    ? (string)$rawMaskedPan
+                    : null;
+
+                // Log the resolved KSA fields so we can confirm correct extraction
+                $logger = new Logger();
+                $logger->addLog([
+                    'path'                     => __CLASS__ . '::processOrder::ksa_metadata',
+                    'order_reference'          => $ngeniusOrder['reference'] ?? null,
+                    'source_root'              => [
+                        'isSaudiPaymentEnabled' => $response['isSaudiPaymentEnabled'] ?? 'KEY_MISSING',
+                        'isSamsungPayV2'        => $response['isSamsungPayV2']        ?? 'KEY_MISSING',
+                        'maskedVirtualPan'      => isset($response['maskedVirtualPan']) ? 'present' : 'KEY_MISSING',
+                    ],
+                    'source_payment'           => [
+                        'isSaudiPaymentEnabled' => $payment['isSaudiPaymentEnabled']               ?? 'KEY_MISSING',
+                        'isSamsungPayV2'        => $payment['isSamsungPayV2']                      ?? 'KEY_MISSING',
+                        'maskedVirtualPan'      => isset($payment['maskedVirtualPan']) ? 'present' : 'KEY_MISSING',
+                        'paymentMethod.masked'  => isset($payment['paymentMethod']['maskedVirtualPan']) ? 'present' : 'KEY_MISSING',
+                    ],
+                    'resolved'                 => [
+                        'is_saudi_payment_enabled' => $isSaudiPaymentEnabled,
+                        'is_samsung_pay_v2'        => $isSamsungPayV2,
+                        'masked_virtual_pan'       => $maskedVirtualPan === null ? 'absent' : 'present',
+                    ],
+                ]);
+
                 $data         = [
-                    'id_order'      => $order->id,
-                    'id_payment'    => $paymentId,
-                    'capture_amt'   => $captureAmount,
-                    'status'        => $status,
-                    'state'         => $state,
-                    'reference'     => $ngeniusOrder['reference'],
-                    'id_capture'    => $transactionId,
-                    'auth_response' => json_encode($authResponse, true),
+                    'id_order'                 => $order->id,
+                    'id_payment'               => $paymentId,
+                    'capture_amt'              => $captureAmount,
+                    'status'                   => $status,
+                    'state'                    => $state,
+                    'reference'                => $ngeniusOrder['reference'],
+                    'id_capture'               => $transactionId,
+                    'auth_response'            => json_encode($authResponse, true),
+                    'is_saudi_payment_enabled' => $isSaudiPaymentEnabled,
+                    'is_samsung_pay_v2'        => $isSamsungPayV2,
+                    'masked_virtual_pan'       => $maskedVirtualPan,
                 ];
                 $command->updateNgeniusNetworkinternational($data);
-                $command->updatePsOrderPayment($this->getOrderPaymentRequest($apiProcessor));
+                // The gateway's merchantOrderReference is the cart id; the payment row belongs to the order.
+                $paymentRequest             = $this->getOrderPaymentRequest($apiProcessor);
+                $paymentRequest['id_order'] = (int)$order->id;
+                $command->updatePsOrderPayment($paymentRequest);
                 $command->addCustomerMessage($response, $order);
                 $order->setCurrentState((int)Configuration::get($status));
 

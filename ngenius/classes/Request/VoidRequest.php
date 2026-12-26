@@ -1,10 +1,17 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Request;
 
 use NGenius\Logger;
 use NGenius\Config\Config;
 use NGenius\Request\TokenRequest;
+use Ngenius\NgeniusCommon\Formatter\ValueFormatter;
 
 class VoidRequest
 {
@@ -27,10 +34,23 @@ class VoidRequest
         $storeId              = isset(\Context::getContext()->shop->id) ? (int)\Context::getContext()->shop->id : null;
         if ($config->isComplete()) {
             $log['is_configured'] = true;
+            $currencyCode         = $ngenusOrder['currency'];
+            $requestData          = [];
+            
+            if ($currencyCode === 'SAR') {
+                $amount       = ValueFormatter::floatToIntRepresentation($currencyCode, $ngenusOrder['amount']);
+                $requestData  = [
+                    'amount' => [
+                        'currencyCode' => $currencyCode,
+                        'value'        => $amount,
+                    ],
+                ];
+            }
+            
             $data                 = [
                 'token'   => $tokenRequest->getAccessToken(),
                 'request' => [
-                    'data'   => [],
+                    'data'   => $requestData,
                     'method' => "PUT",
                     'uri'    => $config->getOrderVoidURL(
                         $ngenusOrder['reference'],
@@ -39,7 +59,7 @@ class VoidRequest
                     )
                 ]
             ];
-            $log['void_request']  = json_encode($data);
+            $log['void_request']  = json_encode($data['request']);
             $logger->addLog($log);
 
             return $data;

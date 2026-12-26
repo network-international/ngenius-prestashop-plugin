@@ -1,14 +1,23 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Http;
 
 use Exception;
 use NGenius\Command;
 use NGenius\Config\Config;
 use stdClass;
+use NGenius\Traits\SessionAwareTrait;
 
 class TransactionAuth extends AbstractTransaction
 {
+    use SessionAwareTrait;
+
     /**
      * Processing of API response
      *
@@ -21,12 +30,17 @@ class TransactionAuth extends AbstractTransaction
     {
         $command  = new Command();
         $response = json_decode($responseString);
+        if (!is_object($response)) {
+            // No readable reply from the gateway (for example a timeout), so there is no payment page to open.
+            return null;
+        }
         if (isset($response->_links->payment->href)
             && $command->placeNgeniusOrder($this->buildNgeniusData($response))
         ) {
             return ['payment_url' => $response->_links->payment->href];
         }
-        $_SESSION['ngenius_errors'] = $response->errors[0]->message;
+
+        $this->addCheckoutError($response->errors[0]->message ?? 'An error occurred');
 
         return null;
     }

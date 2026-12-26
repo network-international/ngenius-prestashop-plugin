@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Request;
 
 use NGenius\Logger;
@@ -51,7 +57,7 @@ class CaptureRequest
                     )
                 ]
             ];
-            $log['capture_request'] = json_encode($data);
+            $log['capture_request'] = json_encode($data['request']);
             $logger->addLog($log);
 
             return $data;

@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Http;
 
 use Exception;
@@ -8,9 +14,12 @@ use NGenius\Config\Config;
 use NGenius\Http\AbstractTransaction;
 use Order;
 use stdClass;
+use NGenius\Traits\SessionAwareTrait;
 
 class TransactionSale extends AbstractTransaction
 {
+    use SessionAwareTrait;
+
     /**
      * Processing of API response
      *
@@ -28,7 +37,8 @@ class TransactionSale extends AbstractTransaction
         ) {
             return ['payment_url' => $response->_links->payment->href];
         }
-        $_SESSION['ngenius_errors'] = $response->errors[0]->message;
+
+        $this->addCheckoutError($response->errors[0]->message ?? $response->error ?? 'An error occurred');
 
         return null;
     }

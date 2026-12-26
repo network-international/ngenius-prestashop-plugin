@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Config;
 
 use Exception;
@@ -274,6 +280,30 @@ class Config
     public function getEnvironment(int $storeId = null): string
     {
         return \Configuration::get('ENVIRONMENT', $storeId);
+    }
+
+    /**
+     * Checks whether AFT-specific logic is enabled.
+     */
+    public function isAftEnabled(int $storeId = null): bool
+    {
+        return (bool) \Configuration::get('AFT_ENABLED', $storeId);
+    }
+
+    /**
+     * Gets configured fallback purpose of payment.
+     */
+    public function getAftPurposeFallback(int $storeId = null): string
+    {
+        return (string) \Configuration::get('AFT_PURPOSE_FALLBACK', $storeId);
+    }
+
+    /**
+     * Gets configured payment facilitator name.
+     */
+    public function getAftPayfacName(int $storeId = null): string
+    {
+        return (string) \Configuration::get('AFT_PAYFAC_NAME', $storeId);
     }
 
     /**

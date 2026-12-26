@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius;
 
 use Exception;
@@ -29,20 +35,23 @@ use Ngenius\NgeniusCommon\Formatter\ValueFormatter;
 
 class Command extends Model
 {
-
-    const NGENIUS_CAPTURE_LITERAL = 'cnp:capture';
-    const NGENIUS_REFUND_LITERAL  = 'cnp:refund';
-    const AMOUNT_LITERAL          = 'Amount : ';
+    // Constants to replace magic strings
+    private const NGENIUS_CAPTURE_LITERAL = 'cnp:capture';
+    private const NGENIUS_REFUND_LITERAL = 'cnp:refund';
+    private const AMOUNT_LITERAL = 'Amount : ';
+    private const CUP_RESULTS_LITERAL = 'cnp:china_union_pay_results';
+    public const REFUND_PENDING_MESSAGE = 'Refund requested - awaiting China UnionPay confirmation';
 
     private NgeniusHTTPTransfer $httpTransfer;
     private Config $config;
     private ResponseValidator $responseValidator;
+    private bool $outcomeUnknown = false;
 
     public function __construct()
     {
-        $this->config            = new Config();
+        $this->config = new Config();
         $this->responseValidator = new ResponseValidator();
-        $this->httpTransfer      = new NgeniusHTTPTransfer("");
+        $this->httpTransfer = new NgeniusHTTPTransfer("");
         $this->httpTransfer->setHttpVersion($this->config->getHTTPVersion());
     }
 
@@ -51,25 +60,24 @@ class Command extends Model
      *
      * @param array $order
      * @param float $amount
-     *
      * @return bool|string
      * @throws Exception
      */
-    public function authorize($order, float $amount): bool|string
+    public function authorize(array $order, float $amount): bool|string
     {
         $authorizationRequest = new AuthorizationRequest();
-        $transactionAuth      = new TransactionAuth();
+        $transactionAuth = new TransactionAuth();
 
         $requestData = $authorizationRequest->build($order, $amount);
 
-        if (is_array($requestData)) {
-            $this->buildHttpTransfer($requestData);
-            $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
-
-            return $this->responseValidator->validate($transactionAuth->postProcess($response) ?? []);
+        if (!$this->isSendable($requestData)) {
+            return false;
         }
 
-        return false;
+        $this->buildHttpTransfer($requestData);
+        $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+
+        return $this->responseValidator->validate($transactionAuth->postProcess($response) ?? []);
     }
 
     /**
@@ -77,25 +85,24 @@ class Command extends Model
      *
      * @param array $order
      * @param float $amount
-     *
      * @return bool|string
      * @throws Exception
      */
-    public function order($order, float $amount): bool|string
+    public function order(array $order, float $amount): bool|string
     {
-        $saleRequest     = new SaleRequest();
+        $saleRequest = new SaleRequest();
         $transactionSale = new TransactionSale();
 
         $requestData = $saleRequest->build($order, $amount);
 
-        if (is_array($requestData)) {
-            $this->buildHttpTransfer($requestData);
-            $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
-
-            return $this->responseValidator->validate($transactionSale->postProcess($response) ?? []);
+        if (!$this->isSendable($requestData)) {
+            return false;
         }
 
-        return false;
+        $this->buildHttpTransfer($requestData);
+        $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+
+        return $this->responseValidator->validate($transactionSale->postProcess($response) ?? []);
     }
 
     /**
@@ -103,50 +110,52 @@ class Command extends Model
      *
      * @param array $order
      * @param float $amount
-     *
      * @return bool|string
      * @throws Exception
      */
-    public function purchase($order, float $amount): bool|string
+    public function purchase(array $order, float $amount): bool|string
     {
-        $purchaseRequest     = new PurchaseRequest();
+        $purchaseRequest = new PurchaseRequest();
         $transactionPurchase = new TransactionPurchase();
 
         $requestData = $purchaseRequest->build($order, $amount);
 
-        if (is_array($requestData)) {
-            $this->buildHttpTransfer($requestData);
-            $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
-
-            return $this->responseValidator->validate($transactionPurchase->postProcess($response) ?? []);
+        if (!$this->isSendable($requestData)) {
+            return false;
         }
 
-        return false;
+        $this->buildHttpTransfer($requestData);
+        $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+
+        return $this->responseValidator->validate($transactionPurchase->postProcess($response) ?? []);
     }
 
     /**
      * Order capture.
      *
      * @param array $ngeniusOrder
-     *
      * @return bool|string
      * @throws Exception
      */
     public function capture(array $ngeniusOrder): bool|string
     {
-        $captureRequest     = new CaptureRequest();
-        $captureValidator   = new CaptureValidator();
+        $captureRequest = new CaptureRequest();
+        $captureValidator = new CaptureValidator();
         $transactionCapture = new TransactionCapture();
 
+        $this->outcomeUnknown = false;
         $requestData = $captureRequest->build($ngeniusOrder);
 
-        if (is_array($requestData)) {
-            $this->buildHttpTransfer($requestData);
-            $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+        if (!$this->isSendable($requestData)) {
+            return false;
+        }
 
-            if ($captureValidator->validate($transactionCapture->postProcess($response) ?? [])) {
-                return $response;
-            }
+        $this->buildHttpTransfer($requestData);
+        $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+        $this->outcomeUnknown = self::isReplyOutcomeUnknown($response);
+
+        if ($captureValidator->validate($transactionCapture->postProcess($response) ?? [])) {
+            return $response;
         }
 
         return false;
@@ -156,24 +165,28 @@ class Command extends Model
      * Order void.
      *
      * @param array $ngeniusOrder
-     *
      * @return bool|string
      * @throws Exception
      */
     public function void(array $ngeniusOrder): bool|string
     {
-        $voidRequest     = new VoidRequest();
-        $voidValidator   = new VoidValidator();
+        $voidRequest = new VoidRequest();
+        $voidValidator = new VoidValidator();
         $transactionVoid = new TransactionVoid();
 
+        $this->outcomeUnknown = false;
         $requestData = $voidRequest->build($ngeniusOrder);
-        if (is_array($requestData)) {
-            $this->buildHttpTransfer($requestData);
-            $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
 
-            if ($voidValidator->validate($transactionVoid->postProcess($response) ?? [])) {
-                return $response;
-            }
+        if (!$this->isSendable($requestData)) {
+            return false;
+        }
+
+        $this->buildHttpTransfer($requestData);
+        $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+        $this->outcomeUnknown = self::isReplyOutcomeUnknown($response);
+
+        if ($voidValidator->validate($transactionVoid->postProcess($response) ?? [])) {
+            return $response;
         }
 
         return false;
@@ -183,28 +196,74 @@ class Command extends Model
      * Order refund.
      *
      * @param array $ngeniusOrder
-     *
-     * @return bool
+     * @return bool|string
      * @throws Exception
      */
     public function refund(array $ngeniusOrder): bool|string
     {
-        $refundRequest     = new RefundRequest();
-        $refundValidator   = new RefundValidator();
+        $refundRequest = new RefundRequest();
+        $refundValidator = new RefundValidator();
         $transactionRefund = new TransactionRefund();
 
+        $this->outcomeUnknown = false;
         $requestData = $refundRequest->build($ngeniusOrder);
 
-        if (is_array($requestData)) {
-            $this->buildHttpTransfer($requestData);
-            $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+        if (!$this->isSendable($requestData)) {
+            return false;
+        }
 
-            if ($refundValidator->validate($transactionRefund->postProcess($response) ?? [])) {
-                return $response;
-            }
+        $this->buildHttpTransfer($requestData);
+        $response = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+        $this->outcomeUnknown = self::isReplyOutcomeUnknown($response);
+
+        if ($refundValidator->validate($transactionRefund->postProcess($response) ?? [])) {
+            return $response;
         }
 
         return false;
+    }
+
+    /**
+     * Whether the last capture, void or refund request was sent and got no readable reply,
+     * so the gateway may have applied it although nothing was recorded here.
+     *
+     * @return bool
+     */
+    public function isOutcomeUnknown(): bool
+    {
+        return $this->outcomeUnknown;
+    }
+
+    /**
+     * Whether a reply to a request that changes a payment leaves its outcome unknown.
+     *
+     * A reply that is a JSON object tells what the gateway decided, so it is never unknown. Anything else
+     * (a timeout message, a dropped connection, an empty or non-JSON body) is unknown, unless the message
+     * shows that no connection was made and the request therefore cannot have been sent: cURL errors 6
+     * (host not resolved) and 7 (connection failed), and error 28 only with the wording cURL uses while
+     * still resolving or connecting.
+     *
+     * @param mixed $response
+     *
+     * @return bool
+     */
+    public static function isReplyOutcomeUnknown($response): bool
+    {
+        if (is_string($response)) {
+            $decoded = json_decode($response, true);
+            if (is_array($decoded) && $decoded !== []) {
+                return false;
+            }
+
+            $notSent = '/^cURL error (?:6|7):'
+                       . '|^cURL error 28: (?:Resolving timed out after|Connection timed out after'
+                       . '|Connection timeout after|Failed to connect to)/';
+            if (preg_match($notSent, $response)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -249,9 +308,9 @@ class Command extends Model
      *
      * @param int $orderId
      *
-     * @return bool|array|null
+     * @return string|null
      */
-    public static function getOrderReference(int $orderId): bool|array|null
+    public static function getOrderReference(int $orderId): ?string
     {
         $order = new \Order($orderId);
         if (\Validate::isLoadedObject($order)) {
@@ -361,6 +420,10 @@ class Command extends Model
                 $lastTransaction = end($response['_embedded'][self::NGENIUS_REFUND_LITERAL]);
                 $paymentId       = $command->getRefundPaymentId($lastTransaction);
                 $amount          = $command->getRefundAmount($response, $lastTransaction);
+                if (self::isRefundPending($response)) {
+                    $amount = self::REFUND_PENDING_MESSAGE . ' | '
+                              . $command->getPendingRefundAmount($lastTransaction);
+                }
             }
             $created = date('Y-m-d H:i:s');
 
@@ -462,6 +525,48 @@ class Command extends Model
     }
 
     /**
+     * Whether the latest refund is an accepted China UnionPay request that is still awaiting its outcome
+     *
+     * @param array|null $response
+     *
+     * @return bool
+     */
+    public static function isRefundPending(?array $response): bool
+    {
+        if (!isset($response['_embedded'][self::NGENIUS_REFUND_LITERAL])
+            || !is_array($response['_embedded'][self::NGENIUS_REFUND_LITERAL])) {
+            return false;
+        }
+
+        $lastTransaction = end($response['_embedded'][self::NGENIUS_REFUND_LITERAL]);
+
+        return is_array($lastTransaction)
+               && isset($lastTransaction['_links'][self::CUP_RESULTS_LITERAL])
+               && ($lastTransaction['state'] ?? '') === 'REQUESTED';
+    }
+
+    /**
+     * get the amount of a refund that is awaiting confirmation
+     *
+     * @param array $lastTransaction
+     *
+     * @return string|null
+     */
+    public function getPendingRefundAmount(array $lastTransaction): ?string
+    {
+        if (!isset($lastTransaction['amount']['value'], $lastTransaction['amount']['currencyCode'])) {
+            return null;
+        }
+
+        $currencyCode = $lastTransaction['amount']['currencyCode'];
+        $value        = ValueFormatter::intToFloatRepresentation($currencyCode, $lastTransaction['amount']['value']);
+
+        ValueFormatter::formatCurrencyDecimals($currencyCode, $value);
+
+        return self::AMOUNT_LITERAL . $currencyCode . " " . $value . ' | ';
+    }
+
+    /**
      * send order confirmation email
      *
      * @param object $order
@@ -521,9 +626,10 @@ class Command extends Model
      * @param string $ref
      * @param int|null $storeId
      *
-     * @return array
+     * @return array|null
+     * @throws Exception
      */
-    public function getOrderStatusRequest(string $ref, int $storeId = null): array
+    public function getOrderStatusRequest(string $ref, int $storeId = null): ?array
     {
         $tokenRequest            = new TokenRequest();
         $orderStatusRequest      = new OrderStatusRequest();
@@ -532,9 +638,33 @@ class Command extends Model
             'token'   => $tokenRequest->getAccessToken(),
             'request' => $orderStatusRequest->getBuildArray($ref, $storeId),
         ];
+
+        if (!$this->isSendable($requestData)) {
+            return null;
+        }
+
         $this->buildHttpTransfer($requestData);
 
-        return $transactionOrderRequest->postProcess(NgeniusHTTPCommon::placeRequest($this->httpTransfer));
+        // the complete payload — including nested _embedded.payment metadata.
+        $rawResponse = NgeniusHTTPCommon::placeRequest($this->httpTransfer);
+        $processedResponse = $transactionOrderRequest->postProcess($rawResponse);
+
+        return is_array($processedResponse) ? $processedResponse : null;
+    }
+
+    /**
+     * Whether a request was built and an access token was obtained for it.
+     * Without a token the gateway cannot accept the request, so it is not sent.
+     *
+     * @param mixed $requestData
+     *
+     * @return bool
+     */
+    private function isSendable($requestData): bool
+    {
+        return is_array($requestData)
+               && is_string($requestData['token'] ?? null)
+               && $requestData['token'] !== '';
     }
 
     /**
