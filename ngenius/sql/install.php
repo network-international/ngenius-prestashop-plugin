@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 /** @noinspection PhpUndefinedConstantInspection */
 $sql[] = "CREATE TABLE IF NOT EXISTS `" . _DB_PREFIX_ . "ning_online_payment`(
         `nid` int(10) unsigned NOT NULL AUTO_INCREMENT COMMENT 'Id',
@@ -17,6 +23,9 @@ $sql[] = "CREATE TABLE IF NOT EXISTS `" . _DB_PREFIX_ . "ning_online_payment`(
         `refunded_amt` decimal(12,4) unsigned NOT NULL COMMENT 'Refunded Amount',
         `id_capture` varchar(255) NOT NULL COMMENT 'Capture ID',
         `auth_response` text NULL COMMENT 'Auth Response',
+        `is_saudi_payment_enabled` TINYINT(1) DEFAULT NULL COMMENT 'Is Saudi Payment Enabled',
+        `is_samsung_pay_v2` TINYINT(1) DEFAULT NULL COMMENT 'Is Samsung Pay V2',
+        `masked_virtual_pan` VARCHAR(255) DEFAULT NULL COMMENT 'Masked Virtual Pan',
         `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Created On',
         PRIMARY KEY (`nid`),
         UNIQUE KEY `CART_ID_ORDER_ID` (`id_cart`,`id_order`)

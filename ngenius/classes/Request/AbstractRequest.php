@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Request;
 
 use NGenius\Logger;
@@ -38,6 +44,24 @@ abstract class AbstractRequest
 
             return false;
         }
+    }
+
+    /**
+     * Builds the minimal request record written to the debug log
+     *
+     * @param array $data
+     *
+     * @return array
+     */
+    protected function getLogData(array $data): array
+    {
+        return [
+            'action'                 => $data['data']['action'] ?? null,
+            'amount'                 => $data['data']['amount'] ?? null,
+            'merchantOrderReference' => $data['data']['merchantOrderReference'] ?? null,
+            'method'                 => $data['method'] ?? null,
+            'uri'                    => $data['uri'] ?? null,
+        ];
     }
 
     /**

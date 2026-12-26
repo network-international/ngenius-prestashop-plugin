@@ -1,14 +1,23 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Http;
 
 use Exception;
 use NGenius\Command;
 use NGenius\Config\Config;
 use NGenius\Http\AbstractTransaction;
+use NGenius\Traits\SessionAwareTrait;
 
 class TransactionVoid extends Abstracttransaction
 {
+    use SessionAwareTrait;
+
     /**
      * Processing of API response
      *
@@ -24,13 +33,16 @@ class TransactionVoid extends Abstracttransaction
         $response = json_decode($responseString, true);
         if (isset($response['errors']) && is_array($response['errors'])) {
             return null;
+        } elseif (!is_array($response) || !isset($response['state']) || $response['state'] !== 'REVERSED') {
+            // Only a reply that confirms the reversal may be recorded as a void.
+            return null;
         } else {
             $transactionId = '';
             if (isset($response['_links']['self']['href'])) {
                 $transactionArr = explode('/', $response['_links']['self']['href']);
                 $transactionId  = end($transactionArr);
             }
-            $state          = isset($response['state']) ? $response['state'] : '';
+            $state          = $response['state'];
             $orderReference = isset($response['orderReference']) ? $response['orderReference'] : '';
             $orderStatus    = $config->getOrderStatus() . '_AUTH_REVERSED';
             $ngeniusOrder   = [
@@ -40,7 +52,10 @@ class TransactionVoid extends Abstracttransaction
 
             ];
             $command->updateNgeniusNetworkinternational($ngeniusOrder);
-            $_SESSION['ngenius_auth_reversed'] = 'true';
+
+            if ($session = $this->getSession()) {
+                $session->set('ngenius_auth_reversed', 'true');
+            }
 
             return [
                 'result' => [

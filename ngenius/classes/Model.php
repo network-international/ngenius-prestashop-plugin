@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius;
 
 use NGenius\Config\Config;
@@ -139,6 +145,14 @@ class Model
      */
     public static function updateNgeniusNetworkinternational($data)
     {
+        // Optional KSA fields: only write them when a value is present, so absent values stay NULL
+        // (UAE / non-wallet KSA) and previously saved wallet details are not overwritten.
+        foreach (['is_saudi_payment_enabled', 'is_samsung_pay_v2', 'masked_virtual_pan'] as $optionalKey) {
+            if (array_key_exists($optionalKey, $data) && $data[$optionalKey] === null) {
+                unset($data[$optionalKey]);
+            }
+        }
+
         \Db::getInstance()->update(
             'ning_online_payment',
             $data,
@@ -285,7 +299,7 @@ class Model
      *
      * @param array $ngeniusOrder
      *
-     * @return array|bool
+     * @return array|null
      */
     public static function getAuthorizationTransaction($ngeniusOrder)
     {
@@ -293,9 +307,10 @@ class Model
             && !empty($ngeniusOrder['reference'])
             && $ngeniusOrder['state'] == 'AUTHORISED') {
             return $ngeniusOrder;
-        } else {
-            return false;
         }
+
+
+        return null;
     }
 
     /**

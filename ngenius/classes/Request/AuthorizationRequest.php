@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Request;
 
 use NGenius\Logger;
@@ -62,7 +68,12 @@ class AuthorizationRequest extends AbstractRequest
             'method' => "POST",
             'uri'    => $config->getOrderRequestURL($order['amount']['currencyCode'], $storeId)
         ];
-        $log['auth_request'] = json_encode($data);
+
+        if (!empty($order['aftInternationalData']) && is_array($order['aftInternationalData'])) {
+            $data['data']['aftInternationalData'] = $order['aftInternationalData'];
+        }
+
+        $log['auth_request'] = json_encode($this->getLogData($data));
         $logger->addLog($log);
 
         return $data;

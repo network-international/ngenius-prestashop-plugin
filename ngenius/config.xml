@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8" ?>
+<!--
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+-->
 <module>
     <name>ngenius</name>
     <displayName><![CDATA[N-Genius Online by Network]]></displayName>
-    <version><![CDATA[1.3.1]]></version>
+    <version><![CDATA[1.4.0]]></version>
     <description><![CDATA[Accept payments via Network International.]]></description>
     <author><![CDATA[Network International]]></author>
     <tab><![CDATA[payments_gateways]]></tab>

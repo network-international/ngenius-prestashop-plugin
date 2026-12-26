@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Http;
 
 use NGenius\Command;
@@ -18,7 +24,8 @@ class TransactionOrderRequest extends AbstractTransaction
     public function postProcess($responseString): ?array
     {
         if ($responseString) {
-            return json_decode($responseString, true);
+            $decoded = json_decode($responseString, true);
+            return is_array($decoded) ? $decoded : null;
         }
 
         return null;

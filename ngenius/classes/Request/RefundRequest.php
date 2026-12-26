@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Request;
 
 use NGenius\Logger;
@@ -34,14 +40,27 @@ class RefundRequest
         $storeId                   = isset(\Context::getContext()->shop->id) ? (int)\Context::getContext(
         )->shop->id : null;
         $token                     = $tokenRequest->getAccessToken();
-        $log['order_data']         = json_encode($ngenusOrder);
+        $log['order_data']         = json_encode([
+            'reference' => $ngenusOrder['reference'] ?? null,
+            'amount'    => $ngenusOrder['amount'] ?? null,
+            'currency'  => $ngenusOrder['currency'] ?? null,
+        ]);
         $data['fetch_request_url'] = $config->getFetchRequestURL($ngenusOrder['reference']);
         $data['token']             = $token;
+
+        if (!is_string($token) || $token === '') {
+            return false;
+        }
 
         $response = $this->query_order($data);
 
         if (isset($response->errors)) {
             return $response->errors[0]->message;
+        }
+
+        if (!is_object($response) || !isset($response->_embedded->payment[0])
+            || !is_object($response->_embedded->payment[0])) {
+            return false;
         }
 
         $payment = $response->_embedded->payment[0];
@@ -117,10 +136,16 @@ class RefundRequest
             CURLOPT_URL            => $data['fetch_request_url'],
             CURLOPT_HTTPHEADER     => $headers,
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT        => 30,
         );
 
         curl_setopt_array($ch, $curlConfig);
         $response = curl_exec($ch);
+
+        if (!is_string($response)) {
+            return null;
+        }
 
         return json_decode($response);
     }

@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 use NGenius\Command;
 use NGenius\CronLogger;
 use NGenius\Config\Config;
@@ -20,7 +26,7 @@ class NGeniusCronModuleFrontController extends NGeniusRedirectModuleFrontControl
         $command    = new Command();
         $cronLogger = new CronLogger();
         $token      = $_REQUEST['token'];
-        if (isset($token) && $token == \Configuration::get('NING_CRON_TOKEN')) {
+        if (!empty($token) && $token == \Configuration::get('NING_CRON_TOKEN')) {
             if ($crondatas = $command->validateNgeniusCronSchedule()) {
                 foreach ($crondatas as $crondata) {
                     $data = [
@@ -105,12 +111,29 @@ class NGeniusCronModuleFrontController extends NGeniusRedirectModuleFrontControl
 
                     if ($this->processOrder($apiProcessor, $ngeniusOrder, true)) {
                         $cronLogger->addLog("N-GENIUS: State is " . $ngeniusOrder['state']);
-                        $cronLogger->addLog(json_encode($this->getNgeniusOrder($ngeniusOrder['reference'])));
+                        $updatedOrder = $this->getNgeniusOrder($ngeniusOrder['reference']);
+                        $cronLogger->addLog(json_encode([
+                            'reference'    => $updatedOrder['reference'] ?? null,
+                            'state'        => $updatedOrder['state'] ?? null,
+                            'status'       => $updatedOrder['status'] ?? null,
+                            'amount'       => $updatedOrder['amount'] ?? null,
+                            'capture_amt'  => $updatedOrder['capture_amt'] ?? null,
+                            'refunded_amt' => $updatedOrder['refunded_amt'] ?? null,
+                        ]));
                     } else {
                         $cronLogger->addLog('N-GENIUS: Failed to process order');
                     }
                 } else {
                     $cronLogger->addLog("N-GENIUS: Payment result not found");
+                    if ($response === null) {
+                        // No readable reply from the gateway (for example a timeout): return the record
+                        // to pending so that the next run checks it again.
+                        $command->updateNgeniusNetworkinternational([
+                            'status'    => $config->getOrderStatus() . '_PENDING',
+                            'reference' => $ngeniusOrder['reference'],
+                        ]);
+                        $cronLogger->addLog("N-GENIUS: No reply from the gateway, order left pending for the next run");
+                    }
                 }
             } catch (Exception $exception) {
                 $cronLogger->addLog("N-GENIUS: Exception " . $exception->getMessage());

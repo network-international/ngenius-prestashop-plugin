@@ -1,5 +1,11 @@
 <?php
 
+/*
+ * Copyright (c) 2026 Network International LLC (www.network.ae)
+ *
+ * Released under the MIT License. See the LICENSE file.
+ */
+
 namespace NGenius\Http;
 
 use Exception;
@@ -8,9 +14,12 @@ use NGenius\Config\Config;
 use NGenius\Http\AbstractTransaction;
 use NGenius\Logger;
 use Ngenius\NgeniusCommon\Formatter\ValueFormatter;
+use NGenius\Traits\SessionAwareTrait;
 
 class TransactionRefund extends Abstracttransaction
 {
+    use SessionAwareTrait;
+
     /**
      * Processing of API response
      *
@@ -30,12 +39,6 @@ class TransactionRefund extends Abstracttransaction
                 && is_array($response['_embedded'][self::NGENIUS_REFUND_LITERAL])) {
                 $lastTransaction = end($response['_embedded'][self::NGENIUS_REFUND_LITERAL]);
             }
-
-            $logger = new Logger();
-            $logger->addLog("******************");
-            $logger->addLog($response);
-            $logger->addLog("********************");
-
 
             if (isset($lastTransaction['state']) && ($lastTransaction['state'] == 'SUCCESS') ||
                 (isset($lastTransaction['_links']['cnp:china_union_pay_results'])
@@ -76,10 +79,14 @@ class TransactionRefund extends Abstracttransaction
         $refundedAmt        = $refunded_amt > 0 ? $refunded_amt : 0;
         if (($captureAmt - $refundedAmt) == 0) {
             $orderStatus                      = $config->getOrderStatus() . '_FULLY_REFUNDED';
-            $_SESSION['ngenius_fully_refund'] = 'true';
+            if ($session = $this->getSession()) {
+                $session->set('ngenius_fully_refund', 'true');
+            }
         } else {
             $orderStatus                        = $config->getOrderStatus() . '_PARTIALLY_REFUNDED';
-            $_SESSION['ngenius_partial_refund'] = 'true';
+            if ($session = $this->getSession()) {
+                $session->set('ngenius_partial_refund', 'true');
+            }
         }
         $ngeniusOrder = [
             'capture_amt'  => $captured_amt,
